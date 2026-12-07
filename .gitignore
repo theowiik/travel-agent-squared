@@ -1,0 +1,37 @@
+# --- Your own trip -------------------------------------------------------
+# These describe one specific trip: who travels, where, when and why.
+# Copy the *.example.md templates and fill them in; your copies stay local.
+/CLAUDE.md
+/spec/CONTEXT.md
+/spec/INSTRUCTIONS.md
+
+# Report builders written for one specific trip (they hard-code its places,
+# dates and page layout). Ask the agent to write new ones for your trip.
+/spec/tools/build_site.py
+/spec/tools/build_table.py
+/spec/tools/expert_dossier.py
+/spec/tools/check_site.py
+
+# Search runs: prices, itineraries, reports, screenshots. Never committed.
+/runs/*
+!/runs/.gitkeep
+
+# --- Agent / editor state ------------------------------------------------
+.claude/settings.local.json
+.mcp.json
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# --- Python / Nix / env --------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+result
+result-*
+.direnv/
+.env
+.env.*
