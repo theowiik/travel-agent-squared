@@ -1,23 +1,11 @@
-# --- Your own trips ------------------------------------------------------
-# Saved trips (who travels, where, when, why) stay private.
-# trips/example.md is the template.
-/trips/*
-!/trips/example.md
-/spec/CONTEXT.md
-/spec/INSTRUCTIONS.md
-
-# Report builders written for one specific trip (they hard-code its places,
-# dates and page layout). Ask the agent to write new ones for your trip.
-/spec/tools/build_site.py
-/spec/tools/build_table.py
-/spec/tools/expert_dossier.py
-/spec/tools/check_site.py
-
-# Search runs: prices, itineraries, reports, screenshots. Never committed.
+# Search runs: requests, prices, reports, screenshots. Personal; never committed.
 /runs/*
 !/runs/.gitkeep
 
-# --- Agent / editor state ------------------------------------------------
+# Local, private material that isn't part of the tool
+/archive/
+
+# Agent / editor state
 .claude/settings.local.json
 .mcp.json
 .vscode/
@@ -26,7 +14,7 @@
 *~
 .DS_Store
 
-# --- Python / Nix / env --------------------------------------------------
+# Python / Nix / env
 __pycache__/
 *.py[cod]
 .venv/

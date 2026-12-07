@@ -4,9 +4,9 @@
 fast-flights only builds the `tfs` URL; its own parser fails because Google loads
 results asynchronously. Playwright renders the page and we read the result cards.
 
-Normally run through the ./search wrapper in the repo root (it handles Docker / a local venv):
-  ./search --leg 2027-03-01:ARN:NRT --leg 2027-03-15:BKK:ARN --adults 2 --bags 1 --out runs/x/flights.jsonl
-  ./search --leg 2027-03-01..2027-03-14:ARN:NRT --out runs/x/sweep.jsonl     # one-way date sweep
+Normally run through the tools/search wrapper in the repo root (it handles Docker / a local venv):
+  tools/search --leg 2027-03-01:ARN:NRT --leg 2027-03-15:BKK:ARN --adults 2 --bags 1 --out runs/x/flights.jsonl
+  tools/search --leg 2027-03-01..2027-03-14:ARN:NRT --out runs/x/sweep.jsonl     # one-way date sweep
 
 Each --leg is DATE:FROM:TO. One leg = one-way, two or more = multi-city.
 For a single one-way leg, DATE may be a range FIRST..LAST: every date in it is searched in turn

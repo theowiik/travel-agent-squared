@@ -1,4 +1,4 @@
-# Plain tooling for analysis/report scripts (csv/json, charts). Use: nix-shell spec/env/shell.nix --run 'python3 ...'
+# Plain tooling for analysis/report scripts (csv/json, charts). Use: nix-shell tools/shell.nix --run 'python3 ...'
 { pkgs ? import <nixpkgs> {} }:
 pkgs.mkShell {
   packages = [

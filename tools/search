@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Run a Google Flights search: ./search --leg DATE:FROM:TO [--leg ...] [options]   (./search --help)
+# Run a Google Flights search:   tools/search --leg DATE:FROM:TO [--leg ...] [options]   (tools/search --help)
+# Render-check a run's report:    tools/search --check runs/<RUN>
 #
 # Picks a runtime by itself:
-#   1. Docker (preferred): builds the pinned image from spec/env/Dockerfile.gflights when it is
+#   1. Docker (preferred): builds the pinned image from tools/Dockerfile when it is
 #      missing or the Dockerfile changed, then runs the search in it.
 #   2. Local fallback: a project-local .venv with the same pinned packages + Playwright's Chromium.
 #      Needs python3 >= 3.10 (or uv). May not work on NixOS (Chromium's system libraries).
 # Force one with TA2_RUNTIME=docker or TA2_RUNTIME=venv.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-DOCKERFILE=spec/env/Dockerfile.gflights
+DOCKERFILE=tools/Dockerfile
+SCRIPT=tools/gflights.py
+if [ "${1:-}" = "--check" ]; then SCRIPT=tools/check_site.py; shift; fi
 PKGS=("fast-flights==3.1.0" "typing_extensions" "playwright==1.65.3")
 
 # Paths given to the tool (e.g. --out) are relative to the repo root.
@@ -27,11 +30,11 @@ run_docker() {
   tag="travel-agent-squared:$hash"
   if ! docker image inspect "$tag" >/dev/null 2>&1; then
     echo "search: building Docker image $tag (first run takes a few minutes)..." >&2
-    docker build -q -f "$DOCKERFILE" -t "$tag" spec/env >&2
+    docker build -q -f "$DOCKERFILE" -t "$tag" tools >&2
   fi
   local tty=(); [ -t 0 ] && tty=(-t)
   docker run --rm "${tty[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$ROOT":/work -w /work "$tag" python -I spec/tools/gflights.py "$@"
+    -v "$ROOT":/work -w /work "$tag" python -I "$SCRIPT" "$@"
 }
 
 run_venv() {
@@ -50,7 +53,7 @@ run_venv() {
     echo "search: downloading Playwright's Chromium (first run only)..." >&2
     "$py" -m playwright install chromium >&2 && touch .venv/.chromium-ok
   fi
-  "$py" -I spec/tools/gflights.py "$@"
+  "$py" -I "$SCRIPT" "$@"
 }
 
 case "${TA2_RUNTIME:-auto}" in
