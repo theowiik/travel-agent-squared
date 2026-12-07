@@ -10,6 +10,9 @@ A travel agent, run by an agent. ✈️🤖
   - [Caveats](#caveats)
 
 ## How to use
+
+<table><tr><td>
+
 1. Install [Docker](https://docs.docker.com/get-docker/) (recommended) and start it.
 2. Open your coding agent of choice (Claude Code, Codex, …) in this folder.
 3. Tell it where you want to fly:
@@ -21,6 +24,8 @@ The agent handles the rest: setup, searching, comparing, and a report with the b
 🇸🇪 Vacation days are counted with the **Swedish** calendar (röda dagar, midsommarafton, julafton, klämdagar…).
 
 It only searches, it never books. Re-check prices before you pay.
+
+</td></tr></table>
 
 ---
 
