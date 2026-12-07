@@ -2,13 +2,6 @@
 
 A travel agent, run by an agent. ✈️🤖
 
-- [How to use](#how-to-use)
-- [Under the hood](#under-the-hood)
-  - [What the agent does](#what-the-agent-does)
-  - [Tools](#tools)
-  - [Running them by hand](#running-them-by-hand)
-  - [Caveats](#caveats)
-
 ## How to use
 
 > [!TIP]
