@@ -1,8 +1,4 @@
-# Travel Agent^2
-
-A travel agent, run by an agent. ✈️🤖
-
-## How to use
+# Travel Agent^2 (Travel Agent Agent)
 
 > [!TIP]
 > **This is all you need to read.**
