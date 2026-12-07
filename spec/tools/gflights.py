@@ -4,11 +4,13 @@
 fast-flights only builds the `tfs` URL; its own parser fails because Google loads
 results asynchronously. Playwright renders the page and we read the result cards.
 
-Run inside the Docker image (spec/env/Dockerfile.gflights):
-  docker run --rm -v "$PWD":/work -w /work flights-gf python -I spec/tools/gflights.py \
-      --leg 2027-03-01:ARN:NRT --leg 2027-03-15:BKK:ARN --adults 2 --bags 1 [--out file.jsonl]
+Normally run through the ./search wrapper in the repo root (it handles Docker / a local venv):
+  ./search --leg 2027-03-01:ARN:NRT --leg 2027-03-15:BKK:ARN --adults 2 --bags 1 --out runs/x/flights.jsonl
+  ./search --leg 2027-03-01..2027-03-14:ARN:NRT --out runs/x/sweep.jsonl     # one-way date sweep
 
 Each --leg is DATE:FROM:TO. One leg = one-way, two or more = multi-city.
+For a single one-way leg, DATE may be a range FIRST..LAST: every date in it is searched in turn
+(a price-by-date sweep).
 Output: one JSON object per result card (JSON Lines) on stdout, or appended to --out.
 
 For multi-city, Google's first page lists OUTBOUND options with the cheapest
@@ -42,6 +44,15 @@ def build_url(legs, adults, bags, currency):
     return "https://www.google.com/travel/flights?" + urllib.parse.urlencode(q.params())
 
 
+# A price line on a result card: "SEK 11,425", "€1,234", "$980", "US$980", "₩1,234,000".
+PRICE_RE = re.compile(r"^(?:[A-Z]{1,3}\s?[$€£¥₩₹]?|[$€£¥₩₹])\s?(\d[\d,.\u00a0\u202f]*)$")
+
+
+def price_of(line):
+    m = PRICE_RE.match(line.strip())
+    return int(re.sub(r"\D", "", m.group(1))) if m else None
+
+
 def card_texts(pg):
     out = []
     for li in pg.query_selector_all("ul li"):
@@ -49,7 +60,9 @@ def card_texts(pg):
             t = li.inner_text()
         except Exception:
             continue
-        if re.search(r"(round trip|entire trip|one way)", t, re.I) and "SEK" in t:
+        # a result card starts with a departure time and has a price line
+        # (one-way cards don't say "one way"; multi-city ones say "entire trip")
+        if re.match(r"\s*\d{1,2}:\d{2}\s?[AP]M", t) and any(price_of(x) for x in t.split("\n")):
             out.append(t)
     return out
 
@@ -60,6 +73,8 @@ def grab(pg, url, wait_s=30, attempts=4):
         for _ in range(wait_s):
             time.sleep(1)
             if pg.query_selector("text=Oops, something went wrong"):
+                break
+            if "/sgsync" in pg.url:  # Google sometimes bounces through a sync page: just reload
                 break
             if "consent.google" in pg.url:
                 raise RuntimeError("Hit consent page; SOCS cookie not accepted")
@@ -81,7 +96,8 @@ def expand_return(pg, url, idx, wait_s=30):
             break
     time.sleep(2)
     lis = [li for li in pg.query_selector_all("ul li")
-           if re.search(r"entire trip", li.inner_text() or "") and "SEK" in (li.inner_text() or "")]
+           if re.search(r"entire trip", li.inner_text() or "")
+           and any(price_of(x) for x in (li.inner_text() or "").split("\n"))]
     if idx >= len(lis):
         return []
     first_outbound = lis[0].inner_text()
@@ -97,7 +113,7 @@ def expand_return(pg, url, idx, wait_s=30):
 
 def parse_card(text):
     L = [x.strip() for x in text.split("\n") if x.strip() and x.strip() != "–"]
-    price = next((int(re.sub(r"\D", "", x)) for x in L if re.match(r"SEK\s?[\d,]+", x)), None)
+    price = next((p for p in map(price_of, L) if p), None)
     stops_txt = next((x for x in L if re.fullmatch(r"(Nonstop|\d+ stops?)", x)), "")
     stops = 0 if stops_txt == "Nonstop" else int(stops_txt.split()[0]) if stops_txt else None
     dur = next((x for x in L if re.fullmatch(r"(\d+ hr)?\s?(\d+ min)?", x) and x), "")
@@ -127,61 +143,76 @@ def parse_card(text):
     }
 
 
+def expand_dates(spec):
+    if ".." not in spec:
+        return [spec]
+    a, b = (dt.date.fromisoformat(x) for x in spec.split(".."))
+    return [(a + dt.timedelta(days=i)).isoformat() for i in range((b - a).days + 1)]
+
+
+def search(pg, legs, a):
+    url = build_url(legs, a.adults, a.bags, a.currency)
+    cards, tries = grab(pg, url)
+    returns = {}
+    if len(legs) > 1 and a.expand:
+        for i in range(min(a.expand, len(cards))):
+            returns[i] = expand_return(pg, url, i)
+    searched_at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    base = {"searched_at": searched_at, "tool": "gflights-playwright",
+            "trip": "one-way" if len(legs) == 1 else "multi-city",
+            "legs": [{"date": d, "from": f, "to": t} for d, f, t in legs],
+            "adults": a.adults, "checked_bags_requested": a.bags, "currency": a.currency,
+            "url": url, "attempts": tries}
+    rows = []
+    for i, c in enumerate(cards):
+        r = parse_card(c)
+        r.update(base)
+        r["price_per_person"] = round(r["price_total"] / a.adults) if r["price_total"] else None
+        r["rank"] = i
+        if i in returns:
+            r["return_options"] = returns[i]
+        rows.append(r)
+    return rows or [dict(base, no_results=True)]
+
+
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--leg", action="append", required=True, help="DATE:FROM:TO, repeatable")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--leg", action="append", required=True,
+                    help="DATE:FROM:TO, repeatable. One-way only: DATE may be FIRST..LAST to sweep dates")
     ap.add_argument("--adults", type=int, default=1)
-    ap.add_argument("--bags", type=int, default=1)
-    ap.add_argument("--currency", default="SEK", help="the card parser currently expects SEK")
+    ap.add_argument("--bags", type=int, default=0, help="checked bags per person")
+    ap.add_argument("--currency", default="EUR")
     ap.add_argument("--out", help="append JSON Lines here instead of stdout")
     ap.add_argument("--pause", type=float, default=3.0, help="seconds between searches")
     ap.add_argument("--expand", type=int, default=0,
                     help="multi-city: click the first N outbound cards and record return-leg options")
     a = ap.parse_args()
-    legs = [tuple(l.split(":")) for l in a.leg]
+    raw = [l.split(":") for l in a.leg]
+    if any(len(x) != 3 for x in raw):
+        ap.error("each --leg must be DATE:FROM:TO")
+    if len(raw) > 1 and any(".." in x[0] for x in raw):
+        ap.error("date ranges (FIRST..LAST) only work with a single one-way --leg")
+    searches = [[(d, raw[0][1], raw[0][2])] for d in expand_dates(raw[0][0])] if len(raw) == 1 else [[tuple(x) for x in raw]]
 
-    url = build_url(legs, a.adults, a.bags, a.currency)
+    fh = open(a.out, "a") if a.out else sys.stdout
     with sync_playwright() as p:
         browser = p.chromium.launch()
         ctx = browser.new_context(locale="en-US", viewport={"width": 1400, "height": 2400})
         ctx.add_cookies([{"name": "SOCS", "value": SOCS, "domain": ".google.com", "path": "/"}])
         pg = ctx.new_page()
-        cards, tries = grab(pg, url)
-        returns = {}
-        if len(legs) > 1 and a.expand:
-            for i in range(min(a.expand, len(cards))):
-                returns[i] = expand_return(pg, url, i)
+        for n, legs in enumerate(searches):
+            if n:
+                time.sleep(a.pause)
+            rows = search(pg, legs, a)
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+            fh.flush()
+            cheapest = min((r["price_total"] for r in rows if r.get("price_total")), default=None)
+            print(" + ".join(f"{d} {f}-{t}" for d, f, t in legs), f"{len(rows) if cheapest else 0} cards,",
+                  f"cheapest {cheapest} {a.currency}" if cheapest else "no results", file=sys.stderr)
         browser.close()
-
-    searched_at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
-    rows = []
-    for i, c in enumerate(cards):
-        r = parse_card(c)
-        r.update({
-            "searched_at": searched_at,
-            "tool": "gflights-playwright",
-            "trip": "one-way" if len(legs) == 1 else "multi-city",
-            "legs": [{"date": d, "from": f, "to": t} for d, f, t in legs],
-            "adults": a.adults,
-            "checked_bags_requested": a.bags,
-            "price_per_person": round(r["price_total"] / a.adults) if r["price_total"] else None,
-            "rank": i,
-            "url": url,
-            "attempts": tries,
-        })
-        if i in returns:
-            r["return_options"] = returns[i]
-        rows.append(r)
-    if not rows:
-        rows.append({"searched_at": searched_at, "legs": [{"date": d, "from": f, "to": t} for d, f, t in legs],
-                     "adults": a.adults, "no_results": True, "url": url, "attempts": tries})
-
-    fh = open(a.out, "a") if a.out else sys.stdout
-    for r in rows:
-        fh.write(json.dumps(r, ensure_ascii=False) + "\n")
     if a.out:
         fh.close()
-    time.sleep(a.pause)
 
 
 if __name__ == "__main__":

@@ -2,45 +2,44 @@
 
 A travel agent, run by an agent. ✈️🤖
 
-This is a small kit that lets a coding agent (Claude Code) search Google Flights for a trip. You write down the trip's constraints and the agent works through a repeatable procedure: it sweeps prices by date, prices multi-city / open-jaw tickets, counts vacation days, and writes a report for each run.
+Open this repo in [Claude Code](https://claude.com/claude-code) and ask for flights in plain words:
 
-## What's in here
+> Find the cheapest way to fly Stockholm → Tokyo and back from Bangkok in March 2027, 2 adults with a bag each, about two weeks.
+
+The agent works out the searches, runs them against Google Flights, compares the results, and writes a report with the best options and how to find each one. It never books anything.
+
+## Requirements
+- **Docker** (recommended). On the first search, `./search` builds a pinned image with Python, [fast-flights](https://github.com/AWeirdDev/flights) and Playwright's Chromium.
+- Without Docker, `./search` falls back to a project-local `.venv` (needs `python3` ≥ 3.10 or `uv`) and downloads Chromium into it. This may not work on NixOS.
+
+Nothing is installed globally either way.
+
+## How it works
 | Path | What it is |
 |---|---|
-| `spec/tools/gflights.py` | Google Flights scraper for one-way and multi-city searches. fast-flights builds the URL and headless Chromium reads the result cards. Runs in Docker. |
-| `spec/vacation_days.py` | Lists trip windows and how many vacation days each one uses (Swedish public holidays, stdlib only). |
-| `spec/env/` | Pinned Docker image (`Dockerfile.gflights`) and Nix shell (`shell.nix`). |
-| `CLAUDE.example.md` | Entry point for the agent. |
-| `spec/CONTEXT.example.md` | Template for **your trip**: travellers, airports, dates, vacation days, preferences. |
-| `spec/INSTRUCTIONS.example.md` | Template for **the procedure** the agent follows. |
-| `runs/` | One folder per search run. Ignored by git. |
+| `CLAUDE.md` | The agent's instructions: rules, search strategy, report format. |
+| `./search` | Entry point. Picks Docker or the venv, builds/sets up on first use, runs the scraper. |
+| `spec/tools/gflights.py` | The scraper. fast-flights builds the Google Flights URL, headless Chromium renders it, and the result cards are parsed into JSON Lines. |
+| `spec/vacation_days.py` | Lists trip windows and the workdays each one uses (Swedish public holidays). |
+| `spec/env/` | Pinned Dockerfile and a Nix shell for analysis. |
+| `trips/` | Your saved trips, git-ignored. `trips/example.md` is the template. |
+| `runs/` | One folder per search session with raw results and the report, git-ignored. |
 
-## Setup
-1. Copy the templates and fill them in:
-   ```
-   cp CLAUDE.example.md CLAUDE.md
-   cp spec/CONTEXT.example.md spec/CONTEXT.md
-   cp spec/INSTRUCTIONS.example.md spec/INSTRUCTIONS.md
-   ```
-   Your copies are git-ignored, so your trip stays private.
-2. Install the [`fli`](https://github.com/punitarani/fli) MCP server in Claude Code for the one-way price sweep.
-3. Build the scraper image:
-   ```
-   docker build -f spec/env/Dockerfile.gflights -t flights-gf spec/env
-   ```
-4. Open Claude Code in this folder and tell it to run the search.
-
-## Using the tools directly
+## Using the scraper yourself
 ```
-# multi-city, 2 adults, 1 bag each, expand the 3 cheapest outbound options to see their returns
-docker run --rm -v "$PWD":/work -w /work flights-gf python -I spec/tools/gflights.py \
-    --leg 2027-03-01:ARN:NRT --leg 2027-03-15:BKK:ARN --adults 2 --bags 1 --expand 3 --out runs/test.jsonl
+# one-way, every date from 1 to 14 March (a price-by-date sweep)
+./search --leg 2027-03-01..2027-03-14:ARN:NRT --currency EUR --out runs/test/sweep.jsonl
 
-# trip windows of 14–16 days using at most 8 vacation days
-python3 spec/vacation_days.py --start 2027-06-01 --end 2027-08-31 --min-len 14 --max-len 16 --max-vac 8
+# open-jaw as one ticket, 2 adults, 1 bag each, show the returns for the 3 cheapest outbounds
+./search --leg 2027-03-01:ARN:NRT --leg 2027-03-15:BKK:ARN --adults 2 --bags 1 \
+         --currency EUR --expand 3 --out runs/test/trip.jsonl
 ```
+Force a runtime with `TA2_RUNTIME=docker` or `TA2_RUNTIME=venv`.
+
+## Saving a trip
+For a trip with many constraints (vacation days, a group, a split between two destinations), copy `trips/example.md` to `trips/<name>.md`, fill it in, and ask the agent to "search for <name>". Your trip files never leave your machine.
 
 ## Caveats
-- This scrapes Google Flights' web page, so it breaks whenever Google changes the layout. Look at the `raw` field when it does.
-- The card parser currently expects prices in SEK.
-- It only searches. Nothing gets booked. Always check prices and baggage rules on the airline's site before you pay.
+- This scrapes Google Flights' web page. When Google changes the layout, parsing breaks; the `raw` field in the output shows what the page said.
+- Google doesn't confirm that a checked bag is included, so check basic-economy fares yourself.
+- Prices move. Always re-check on the airline's or agency's site before you pay.

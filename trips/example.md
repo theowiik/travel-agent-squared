@@ -1,6 +1,7 @@
-# Trip context: <name of the trip>
+# Trip: <name of the trip>
 
-Facts and constraints for the flight search. The procedure is in `INSTRUCTIONS.md`.
+Copy this file to `trips/<name>.md` (git-ignored) and fill it in. Then ask the agent to "search for <name>".
+Anything left out falls back to the defaults in `CLAUDE.md`.
 
 ## Travellers
 - **<N> adults**

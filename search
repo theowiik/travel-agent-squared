@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Run a Google Flights search: ./search --leg DATE:FROM:TO [--leg ...] [options]   (./search --help)
+#
+# Picks a runtime by itself:
+#   1. Docker (preferred): builds the pinned image from spec/env/Dockerfile.gflights when it is
+#      missing or the Dockerfile changed, then runs the search in it.
+#   2. Local fallback: a project-local .venv with the same pinned packages + Playwright's Chromium.
+#      Needs python3 >= 3.10 (or uv). May not work on NixOS (Chromium's system libraries).
+# Force one with TA2_RUNTIME=docker or TA2_RUNTIME=venv.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+DOCKERFILE=spec/env/Dockerfile.gflights
+PKGS=("fast-flights==3.1.0" "typing_extensions" "playwright==1.65.3")
+
+# Paths given to the tool (e.g. --out) are relative to the repo root.
+for a in "$@"; do
+  case "$a" in /*) echo "search: use paths inside the repo (relative to $ROOT), not absolute ones: $a" >&2; exit 2 ;; esac
+done
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+run_docker() {
+  local hash tag
+  hash="$( (sha256sum "$DOCKERFILE" 2>/dev/null || shasum -a 256 "$DOCKERFILE") | cut -c1-12)"
+  tag="travel-agent-squared:$hash"
+  if ! docker image inspect "$tag" >/dev/null 2>&1; then
+    echo "search: building Docker image $tag (first run takes a few minutes)..." >&2
+    docker build -q -f "$DOCKERFILE" -t "$tag" spec/env >&2
+  fi
+  local tty=(); [ -t 0 ] && tty=(-t)
+  docker run --rm "${tty[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$ROOT":/work -w /work "$tag" python -I spec/tools/gflights.py "$@"
+}
+
+run_venv() {
+  local py=.venv/bin/python
+  if [ ! -x "$py" ]; then
+    echo "search: creating .venv with pinned packages (first run only)..." >&2
+    if have uv; then
+      uv venv -q .venv && uv pip install -q --python "$py" "${PKGS[@]}"
+    elif have python3; then
+      python3 -m venv .venv && "$py" -m pip install -q "${PKGS[@]}"
+    else
+      echo "search: neither Docker nor python3/uv is available. Install Docker (recommended)." >&2; exit 1
+    fi
+  fi
+  if [ ! -f .venv/.chromium-ok ]; then
+    echo "search: downloading Playwright's Chromium (first run only)..." >&2
+    "$py" -m playwright install chromium >&2 && touch .venv/.chromium-ok
+  fi
+  "$py" -I spec/tools/gflights.py "$@"
+}
+
+case "${TA2_RUNTIME:-auto}" in
+  docker) run_docker "$@" ;;
+  venv)   run_venv "$@" ;;
+  auto)
+    if have docker && docker info >/dev/null 2>&1; then
+      run_docker "$@"
+    else
+      have docker && echo "search: Docker is installed but not running; start it for the most reliable setup. Trying a local venv." >&2
+      run_venv "$@"
+    fi ;;
+  *) echo "search: TA2_RUNTIME must be docker, venv or auto" >&2; exit 2 ;;
+esac
